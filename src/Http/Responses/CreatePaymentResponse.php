@@ -49,6 +49,7 @@ class CreatePaymentResponse
             address: new Address(
                 street: $this->data['shipping']['address']['street'] ?? '',
                 number: $this->data['shipping']['address']['number'] ?? '',
+                complement: $this->data['shipping']['address']['complement'] ?? null,
                 locality: $this->data['shipping']['address']['locality'] ?? '',
                 city: $this->data['shipping']['address']['city'] ?? '',
                 state_code: $this->data['shipping']['address']['state_code'] ?? '',

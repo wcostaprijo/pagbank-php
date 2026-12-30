@@ -11,6 +11,7 @@ use PagBank\Domain\Payment\CreditCard;
 use PagBank\Domain\Payment\Holder;
 use PagBank\Domain\Payment\Pix;
 use PagBank\Domain\Payment\Title;
+use PagBank\Domain\Shipping;
 use PagBank\Http\Responses\CreatePaymentResponse;
 use PagBank\Http\Responses\GetPaymentResponse;
 use PagBank\Http\Responses\CancelPaymentResponse;
@@ -372,5 +373,141 @@ class FeatureTest extends TestCase
         $this->assertEquals('paid', $payment->status);
         $this->assertEquals(150.00, $payment->paid);
         $this->assertEquals(150.00, $payment->pix->amount);
+    }
+
+    public function testCreateAndGetPaymentPreserveShippingComplement()
+    {
+        $responsePayload = [
+            'id' => 'ORD-SHIP-123',
+            'reference_id' => 'REF-SHIP',
+            'created_at' => '2026-08-20T11:00:00Z',
+            'customer' => [
+                'tax_id' => '12345678909',
+                'name' => 'John Doe',
+                'email' => 'john@example.com',
+            ],
+            'shipping' => [
+                'address' => [
+                    'street' => 'Rua 01',
+                    'number' => '01',
+                    'complement' => 'Q01 L01',
+                    'locality' => 'Centro',
+                    'city' => 'São Paulo',
+                    'region_code' => 'SP',
+                    'postal_code' => '01310930',
+                ],
+            ],
+            'qr_codes' => [
+                [
+                    'expiration_date' => '2026-08-21T11:00:00Z',
+                    'amount' => ['value' => 1299],
+                    'text' => 'qrcode_text',
+                    'links' => [
+                        ['rel' => 'QRCODE.PNG', 'href' => 'https://link.to/qrcode.png']
+                    ],
+                ],
+            ],
+        ];
+
+        $this->mockHandler->append(new Response(200, [], json_encode($responsePayload)));
+        $this->mockHandler->append(new Response(200, [], json_encode($responsePayload)));
+
+        $client = new Client('12345678909', 'John Doe', 'john@example.com');
+        $shipping = new Shipping(
+            new Address(
+                street: 'Rua 01',
+                locality: 'Centro',
+                city: 'São Paulo',
+                state_code: 'SP',
+                postal_code: '01310930',
+                number: '01',
+                complement: 'Q01 L01'
+            )
+        );
+        $payment = new Payment(pix: new Pix('2026-08-21 11:00:00', 12.99));
+
+        $createResponse = $this->pagBank->createPayment('REF-SHIP', $client, $payment, shipping: $shipping);
+        $this->assertEquals('Q01 L01', $createResponse->shipping()?->address?->complement);
+
+        $getResponse = $this->pagBank->getPayment('ORD-SHIP-123');
+        $this->assertEquals('Q01 L01', $getResponse->shipping()?->address?->complement);
+    }
+
+    public function testWebhookPixParsesQrCodeImageCreatedAtAndShippingComplement()
+    {
+        $webhookData = [
+            'id' => 'ORD-WH-123',
+            'reference_id' => 'REF-WH-123',
+            'created_at' => '2026-12-30T11:22:16-03:00',
+            'shipping' => [
+                'address' => [
+                    'street' => 'Rua 01',
+                    'number' => '01',
+                    'complement' => 'Q01 L01',
+                    'locality' => 'Centro',
+                    'city' => 'São Paulo',
+                    'region_code' => 'SP',
+                    'postal_code' => '01310930',
+                ],
+            ],
+            'charges' => [
+                [
+                    'id' => 'CHG-WH-1',
+                    'status' => 'PAID',
+                    'paid_at' => '2026-12-30T11:25:00-03:00',
+                    'amount' => [
+                        'value' => 2590,
+                        'summary' => ['paid' => 2590, 'refunded' => 0],
+                    ],
+                ],
+            ],
+            'qr_codes' => [
+                [
+                    'text' => 'pix_qrcode_payload',
+                    'expiration_date' => '2026-12-31T11:22:16-03:00',
+                    'amount' => ['value' => 2590],
+                    'links' => [
+                        ['rel' => 'QRCODE.PNG', 'href' => 'https://sandbox.api.pagseguro.com/qrcode/123/png'],
+                    ],
+                ],
+            ],
+        ];
+
+        $webhook = $this->pagBank->webhook($webhookData);
+
+        $this->assertEquals('2026-12-30 11:22:16', $webhook->createdAt());
+        $this->assertEquals('Q01 L01', $webhook->shipping()?->address?->complement);
+        $this->assertEquals(
+            'https://sandbox.api.pagseguro.com/qrcode/123/png',
+            $webhook->payment()?->pix?->qrcode_image
+        );
+    }
+
+    public function testWebhookPixWithoutChargesReturnsPaymentWithPix()
+    {
+        $webhookData = [
+            'id' => 'ORD-PIX-ONLY',
+            'reference_id' => 'REF-PIX-ONLY',
+            'created_at' => '2026-12-30T11:22:16-03:00',
+            'qr_codes' => [
+                [
+                    'text' => 'pix_waiting_payload',
+                    'expiration_date' => '2026-12-31T11:22:16-03:00',
+                    'amount' => ['value' => 1550],
+                    'links' => [
+                        ['rel' => 'QRCODE.PNG', 'href' => 'https://sandbox.api.pagseguro.com/qrcode/456/png'],
+                    ],
+                ],
+            ],
+        ];
+
+        $webhook = $this->pagBank->webhook($webhookData);
+        $payment = $webhook->payment();
+
+        $this->assertNotNull($payment);
+        $this->assertNotNull($payment->pix);
+        $this->assertEquals(15.50, $payment->pix->amount);
+        $this->assertEquals('pix_waiting_payload', $payment->pix->qrcode);
+        $this->assertEquals('https://sandbox.api.pagseguro.com/qrcode/456/png', $payment->pix->qrcode_image);
     }
 }

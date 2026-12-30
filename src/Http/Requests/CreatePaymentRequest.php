@@ -68,17 +68,22 @@ class CreatePaymentRequest
 
         if(!empty($shippingArray['address'])) {
             $addr = $shippingArray['address'];
+            $shippingAddress = [
+                'street' => $addr['street'] ?? '',
+                'number' => $addr['number'] ?? '01',
+                'locality' => $addr['locality'] ?? '',
+                'city' => $addr['city'] ?? '',
+                'region_code' => $addr['state_code'] ?? '',
+                'postal_code' => str_replace(['-', ' ', '.'], '', $addr['postal_code'] ?? ''),
+                'country' => 'BRA',
+            ];
+
+            if(!empty($addr['complement'])) {
+                $shippingAddress['complement'] = $addr['complement'];
+            }
+
             $body['shipping'] = [
-                'address' => [
-                    'street' => $addr['street'] ?? '',
-                    'number' => $addr['number'] ?? '01',
-                    'complement' => $addr['complement'] ?? '',
-                    'locality' => $addr['locality'] ?? '',
-                    'city' => $addr['city'] ?? '',
-                    'region_code' => $addr['state_code'] ?? '',
-                    'postal_code' => str_replace(['-', ' ', '.'], '', $addr['postal_code'] ?? ''),
-                    'country' => 'BRA',
-                ]
+                'address' => $shippingAddress,
             ];
         }
 
@@ -175,11 +180,16 @@ class CreatePaymentRequest
 
             if(!empty($card['holder'])) {
                 $holder = is_array($card['holder']) ? $card['holder'] : (method_exists($card['holder'], 'toArray') ? $card['holder']->toArray() : []);
-                $charge['payment_method']['card']['holder'] = [
+                $cardHolder = [
                     'name' => $holder['name'] ?? '',
-                    'email' => $holder['email'] ?? '',
                     'tax_id' => str_replace(['.', '/', '-', ' '], '', $holder['document'] ?? ''),
                 ];
+
+                if(!empty($holder['email'])) {
+                    $cardHolder['email'] = $holder['email'];
+                }
+
+                $charge['payment_method']['card']['holder'] = $cardHolder;
             }
 
             $body['charges'] = [$charge];

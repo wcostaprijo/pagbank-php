@@ -36,7 +36,7 @@ class PaymentWebhook
 
     public function createdAt(): ?string
     {
-        return $this->data['created_at'] ?? null;
+        return !empty($this->data['created_at']) ? Carbon::parse($this->data['created_at'])->format('Y-m-d H:i:s') : null;
     }
 
     public function status(): ?string
@@ -80,6 +80,7 @@ class PaymentWebhook
             address: new Address(
                 street: $this->data['shipping']['address']['street'] ?? '',
                 number: $this->data['shipping']['address']['number'] ?? '',
+                complement: $this->data['shipping']['address']['complement'] ?? null,
                 locality: $this->data['shipping']['address']['locality'] ?? '',
                 city: $this->data['shipping']['address']['city'] ?? '',
                 state_code: $this->data['shipping']['address']['region_code'] ?? '',
@@ -127,7 +128,7 @@ class PaymentWebhook
     {
         $pix = null;
         if(!empty($this->data['qr_codes'])) {
-            $qrLinkIndex = array_search('QRCODE.PNG', array_column($data['qr_codes'][0]['links'] ?? [], 'rel'));
+            $qrLinkIndex = array_search('QRCODE.PNG', array_column($this->data['qr_codes'][0]['links'] ?? [], 'rel'));
             $pix = new Pix(
                 expiration_date: !empty($this->data['qr_codes'][0]['expiration_date']) ? Carbon::parse($this->data['qr_codes'][0]['expiration_date'])->format('Y-m-d H:i:s') : '',
                 amount: (float) bcdiv((string) ($this->data['qr_codes'][0]['amount']['value'] ?? 0), '100', 2),
@@ -184,7 +185,7 @@ class PaymentWebhook
             );
         }
 
-        return !empty($this->data['charges']) ? new Payment(
+        return (!empty($this->data['charges']) || !empty($this->data['qr_codes'])) ? new Payment(
             pix: $pix,
             title: $title,
             credit_card: $creditCard,

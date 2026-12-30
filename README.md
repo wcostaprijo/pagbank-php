@@ -709,6 +709,8 @@ Você pode fazer uma doação utilizando PIX:
 
 - **Chave PIX:** 58545a3b-986e-47d2-b282-195264b62aa5
 
+[![QR Code PIX](https://i.ibb.co/k6SQhN4R/qrcode-pix-licera.png)](https://ibb.co/sJVyF8K0)
+
 ---
 
 ⌛ *Desenvolvido para ser simples, direto e produtivo.*  
