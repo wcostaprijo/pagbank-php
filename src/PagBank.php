@@ -6,12 +6,14 @@ use Carbon\Carbon;
 use PagBank\Domain\Client;
 use PagBank\Domain\Payment;
 use PagBank\Domain\Shipping;
+use PagBank\Exceptions\ValidationException;
 use PagBank\Http\PagBankClient;
 use PagBank\Http\Requests\CreatePaymentRequest;
 use PagBank\Http\Responses\CancelPaymentResponse;
 use PagBank\Http\Responses\CreatePaymentResponse;
 use PagBank\Http\Responses\GetPaymentResponse;
 use PagBank\Http\Webhooks\PaymentWebhook;
+use PagBank\Http\Webhooks\WebhookSignature;
 
 class PagBank
 {
@@ -67,6 +69,25 @@ class PagBank
 
     public function webhook(array $data): PaymentWebhook
     {
+        return new PaymentWebhook($data, $this->pagBankToken);
+    }
+
+    public function verifyWebhookSignature(string $rawBody, ?string $signature): bool
+    {
+        return WebhookSignature::verify($rawBody, $signature, $this->pagBankToken);
+    }
+
+    public function webhookFromRaw(string $rawBody, ?string $signature = null, bool $verifySignature = true): PaymentWebhook
+    {
+        if ($verifySignature) {
+            WebhookSignature::assertValid($rawBody, $signature, $this->pagBankToken);
+        }
+
+        $data = json_decode($rawBody, true);
+        if (!is_array($data) || json_last_error() !== JSON_ERROR_NONE) {
+            throw new ValidationException('Payload do webhook inválido: JSON malformado.');
+        }
+
         return new PaymentWebhook($data, $this->pagBankToken);
     }
 

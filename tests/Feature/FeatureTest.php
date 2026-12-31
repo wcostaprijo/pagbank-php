@@ -15,7 +15,9 @@ use PagBank\Domain\Shipping;
 use PagBank\Http\Responses\CreatePaymentResponse;
 use PagBank\Http\Responses\GetPaymentResponse;
 use PagBank\Http\Responses\CancelPaymentResponse;
+use PagBank\Http\Webhooks\WebhookSignature;
 use PagBank\Exceptions\PagBankException;
+use PagBank\Exceptions\ValidationException;
 use GuzzleHttp\Client as GuzzleClient;
 use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\HandlerStack;
@@ -509,5 +511,78 @@ class FeatureTest extends TestCase
         $this->assertEquals(15.50, $payment->pix->amount);
         $this->assertEquals('pix_waiting_payload', $payment->pix->qrcode);
         $this->assertEquals('https://sandbox.api.pagseguro.com/qrcode/456/png', $payment->pix->qrcode_image);
+    }
+
+    public function testVerifyWebhookSignatureAndWebhookFromRawSuccess()
+    {
+        $rawBody = json_encode([
+            'id' => 'ORD-RAW-123',
+            'reference_id' => 'REF-RAW-123',
+            'created_at' => '2026-12-30T11:22:16-03:00',
+            'charges' => [
+                [
+                    'id' => 'CHG-RAW-1',
+                    'status' => 'PAID',
+                    'paid_at' => '2026-12-30T11:25:00-03:00',
+                    'amount' => [
+                        'value' => 2590,
+                        'summary' => ['paid' => 2590, 'refunded' => 0],
+                    ],
+                ],
+            ],
+            'qr_codes' => [
+                [
+                    'text' => 'pix_raw_payload',
+                    'expiration_date' => '2026-12-31T11:22:16-03:00',
+                    'amount' => ['value' => 2590],
+                    'links' => [
+                        ['rel' => 'QRCODE.PNG', 'href' => 'https://sandbox.api.pagseguro.com/qrcode/raw/png'],
+                    ],
+                ],
+            ],
+        ]);
+
+        $signature = WebhookSignature::generate($rawBody, 'my-pagbank-token');
+
+        $this->assertTrue($this->pagBank->verifyWebhookSignature($rawBody, $signature));
+        $this->assertFalse($this->pagBank->verifyWebhookSignature($rawBody, 'wrong-signature'));
+
+        $webhook = $this->pagBank->webhookFromRaw($rawBody, $signature);
+
+        $this->assertEquals('ORD-RAW-123', $webhook->orderId());
+        $this->assertEquals('REF-RAW-123', $webhook->reference());
+        $this->assertTrue($webhook->paid());
+        $this->assertEquals('https://sandbox.api.pagseguro.com/qrcode/raw/png', $webhook->payment()?->pix?->qrcode_image);
+    }
+
+    public function testWebhookFromRawThrowsValidationExceptionOnInvalidSignature()
+    {
+        $rawBody = '{"id":"ORD-RAW-999","reference_id":"REF-999"}';
+
+        $this->expectException(ValidationException::class);
+        $this->expectExceptionMessage('Assinatura do webhook PagBank inválida.');
+
+        $this->pagBank->webhookFromRaw($rawBody, 'invalid-signature');
+    }
+
+    public function testWebhookFromRawThrowsValidationExceptionOnMalformedJson()
+    {
+        $rawBody = '{invalid-json';
+        $signature = WebhookSignature::generate($rawBody, 'my-pagbank-token');
+
+        $this->expectException(ValidationException::class);
+        $this->expectExceptionMessage('Payload do webhook inválido: JSON malformado.');
+
+        $this->pagBank->webhookFromRaw($rawBody, $signature);
+    }
+
+    public function testWebhookFromRawCanSkipSignatureVerificationWhenExplicitlyDisabled()
+    {
+        $rawBody = '{"id":"ORD-NO-SIG","reference_id":"REF-NO-SIG","charges":[{"status":"WAITING"}]}';
+
+        $webhook = $this->pagBank->webhookFromRaw($rawBody, null, verifySignature: false);
+
+        $this->assertEquals('ORD-NO-SIG', $webhook->orderId());
+        $this->assertTrue($webhook->waiting());
     }
 }

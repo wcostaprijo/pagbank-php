@@ -489,12 +489,54 @@ $response->refunded() | Float | Valor estornado ao cliente
 ---
 
 # Processamento Webhook
-Para facilitar, desenvolvemos um método que irá processar o webhook para você.
+Para facilitar, desenvolvemos métodos para validar a autenticidade e processar o webhook do PagBank.
 
+### Uso recomendado (validando a assinatura `x-authenticity-token`)
+O PagBank envia no header `x-authenticity-token` um hash SHA-256 calculado a partir do seu token e do **corpo bruto (`raw body`)** da requisição (`sha256(token + '-' + rawBody)`).
+
+> **Importante:** passe sempre o corpo bruto da requisição (`file_get_contents('php://input')` ou `$request->getContent()` no Laravel/Symfony), **nunca** um array decodificado e re-encodado com `json_encode()`, pois qualquer diferença de espaço, quebra de linha ou escape de caracteres invalida o hash.
+
+```php
+use PagBank\Http\Webhooks\WebhookSignature;
+
+$rawBody = file_get_contents('php://input');
+$signature = WebhookSignature::extractFromHeaders($_SERVER); // ou getallheaders() / $request->header('x-authenticity-token')
+
+// Valida a assinatura (lança ValidationException se inválida) e já retorna PaymentWebhook
+$paymentWebhook = $payment->webhookFromRaw($rawBody, $signature);
+```
+
+### Validação opcional de assinatura (classe `WebhookSignature` ou método auxiliar)
+Se preferir validar manualmente antes de processar:
+
+```php
+use PagBank\Http\Webhooks\WebhookSignature;
+
+$rawBody = file_get_contents('php://input');
+$signature = WebhookSignature::extractFromHeaders($_SERVER);
+
+// Via instância do PagBank:
+if (!$payment->verifyWebhookSignature($rawBody, $signature)) {
+    http_response_code(403);
+    exit;
+}
+
+// Ou usando a classe opcional diretamente:
+if (!WebhookSignature::verify($rawBody, $signature, 'SEU_TOKEN_PAGBANK')) {
+    http_response_code(403);
+    exit;
+}
+
+$paymentWebhook = $payment->webhook(json_decode($rawBody, true));
+```
+
+### Uso simples (sem validação de assinatura)
 ```php
 $body = file_get_contents('php://input');
 $paymentWebhook = $payment->webhook(json_decode($body, true));
 ```
+
+> **Boas práticas em produção:** como eventos de webhook podem chegar duplicados ou fora de ordem, recomenda-se controlar idempotência no seu banco usando `$paymentWebhook->reference()` / `$paymentWebhook->orderId()` (evitando sobrescrever um status já finalizado por um status anterior) e, quando necessário, confirmar o estado real do pedido diretamente na API via `$payment->getPayment($paymentWebhook->orderId())`. Note também que em ambiente Sandbox o PagBank pode eventualmente omitir o header `x-authenticity-token` — nesse caso, você pode usar `verifySignature: false` em testes locais ou revalidar via `getPayment()`.
 
 ### Retorno esperado
 
